@@ -560,7 +560,38 @@ class MailNotConfigured(Exception):
     pass
 
 
+def _send_via_brevo(recipient, subject, body, api_key):
+    import json
+    import urllib.request
+
+    sender_email = MAIL_USERNAME or "sonimaya3363@gmail.com"
+    payload = json.dumps({
+        "sender": {"name": "CampusCart", "email": sender_email},
+        "to": [{"email": recipient}],
+        "subject": subject,
+        "textContent": body,
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=payload,
+        headers={
+            "api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        resp.read()
+
+
 def send_mail(recipient, subject, body):
+    brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+    if brevo_key:
+        _send_via_brevo(recipient, subject, body, brevo_key)
+        return
+
     if not MAIL_USERNAME or not MAIL_APP_PASSWORD:
         raise MailNotConfigured()
 
@@ -584,7 +615,7 @@ def send_mail_background(recipient, subject, body):
         try:
             send_mail(recipient, subject, body)
         except Exception as e:
-            app.logger.warning("Background email delivery notice: %s", type(e).__name__)
+            app.logger.warning("Background email delivery notice: %s: %s", type(e).__name__, e)
     threading.Thread(target=_worker, daemon=True).start()
 
 def mail_failure(exc):
