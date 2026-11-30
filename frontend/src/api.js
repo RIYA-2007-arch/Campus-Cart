@@ -9,7 +9,7 @@ export const API_URL =
   (typeof window !== "undefined" &&
   window.location.hostname !== "localhost" &&
   window.location.hostname !== "127.0.0.1"
-    ? "https://campuscart-backend.onrender.com/api"
+    ? "https://campus-cart-5276.onrender.com/api"
     : "http://127.0.0.1:5000/api");
 
 const api = axios.create({ baseURL: API_URL, timeout: 25000 });
