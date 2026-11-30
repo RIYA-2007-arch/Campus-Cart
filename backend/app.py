@@ -50,6 +50,173 @@ CORS(app, resources={r"/api/*": {"origins": "*"}, r"/uploads/*": {"origins": "*"
 
 db = SQLAlchemy(app)
 
+# =========================================================
+# SQLITE STARTUP INIT (runs under Gunicorn on Render)
+# =========================================================
+def _init_sqlite_tables():
+    """Create all tables using SQLite-compatible SQL on first startup."""
+    is_sqlite = "sqlite" in app.config.get("SQLALCHEMY_DATABASE_URI", "")
+    if not is_sqlite:
+        return
+    sqlite_statements = [
+        """CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            full_name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            college TEXT NOT NULL DEFAULT 'AKS University',
+            branch TEXT,
+            semester INTEGER,
+            is_verified INTEGER DEFAULT 0,
+            role TEXT DEFAULT 'student',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS products (
+            product_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            description TEXT,
+            price REAL NOT NULL,
+            original_price REAL,
+            product_condition TEXT,
+            seller_id INTEGER NOT NULL,
+            college TEXT NOT NULL DEFAULT 'AKS University',
+            branch TEXT,
+            semester INTEGER,
+            subject TEXT,
+            author TEXT,
+            edition TEXT,
+            image_url TEXT,
+            status TEXT NOT NULL DEFAULT 'available',
+            title TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (seller_id) REFERENCES users(user_id)
+        )""",
+        """CREATE TABLE IF NOT EXISTS categories (
+            category_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            category_name TEXT NOT NULL UNIQUE,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS cc_otps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            otp_hash TEXT NOT NULL,
+            expires_at DATETIME NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            verified INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL
+        )""",
+        """CREATE TABLE IF NOT EXISTS cc_chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            room_id TEXT NOT NULL,
+            product_id INTEGER NOT NULL,
+            sender_id INTEGER NOT NULL,
+            receiver_id INTEGER NOT NULL,
+            message TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS cc_handover_otps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            buyer_id INTEGER NOT NULL,
+            seller_id INTEGER NOT NULL,
+            otp_hash TEXT NOT NULL,
+            expires_at DATETIME NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            completed INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS cc_handover_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            buyer_id INTEGER NOT NULL,
+            seller_id INTEGER NOT NULL,
+            completed_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS cc_product_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            reporter_id INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            details TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS cc_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL UNIQUE,
+            product_id INTEGER NOT NULL,
+            buyer_id INTEGER NOT NULL,
+            seller_id INTEGER NOT NULL,
+            amount REAL NOT NULL DEFAULT 0,
+            payment_method TEXT NOT NULL DEFAULT 'In-Person (Cash / UPI)',
+            payment_status TEXT NOT NULL DEFAULT 'pending_direct_payment',
+            status TEXT NOT NULL DEFAULT 'pending',
+            otp_hash TEXT NOT NULL,
+            otp_plain TEXT,
+            expires_at DATETIME NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            completed_at DATETIME
+        )""",
+        """CREATE TABLE IF NOT EXISTS cc_wishlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            product_id INTEGER NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, product_id)
+        )""",
+        """CREATE TABLE IF NOT EXISTS purchase_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER,
+            buyer_id INTEGER,
+            seller_id INTEGER,
+            status TEXT DEFAULT 'pending',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            message TEXT NOT NULL,
+            is_read INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user1_id INTEGER,
+            user2_id INTEGER,
+            product_id INTEGER,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER,
+            sender_id INTEGER,
+            content TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """INSERT OR IGNORE INTO categories (category_name) VALUES
+            ('Books'), ('Electronics'), ('Clothing'), ('Stationery'),
+            ('Sports'), ('Furniture'), ('Lab Equipment'), ('Other')"""
+    ]
+    try:
+        for stmt in sqlite_statements:
+            db.session.execute(db.text(stmt))
+        db.session.commit()
+        app.logger.info("SQLite tables initialized successfully")
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"SQLite table init failed: {e}")
+
+with app.app_context():
+    try:
+        _init_sqlite_tables()
+    except Exception as _e:
+        import logging
+        logging.getLogger(__name__).warning(f"Startup DB init warning: {_e}")
+
+
 def is_unwanted_item(item):
     if not item:
         return False
