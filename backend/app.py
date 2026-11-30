@@ -1377,6 +1377,16 @@ def shape_product(row, categories):
     except Exception:
         pass
 
+    try:
+        img_val = str(product.get("image_url") or "").strip()
+        if img_val.startswith("/uploads/"):
+            base = request.host_url.rstrip("/")
+            if "onrender.com" in base and base.startswith("http://"):
+                base = "https://" + base[7:]
+            product["image_url"] = base + img_val
+    except Exception:
+        pass
+
     return product
 
 
@@ -2373,7 +2383,7 @@ def verify_order_otp():
 
         # 4. Expiry check
         now = utcnow()
-        if order["expires_at"] and now > order["expires_at"]:
+        if order["expires_at"] and now > _parse_dt(order["expires_at"]):
             return error("Handover OTP has expired. Please ask the buyer to refresh or re-order.", 400)
 
         # 5. Attempts limit check
@@ -2652,7 +2662,7 @@ def upload_image():
 
         return jsonify({
             "success": True,
-            "image_url": request.host_url.rstrip("/") + "/uploads/" + filename,
+            "image_url": ("https://" + request.host_url.rstrip("/")[7:] if "onrender.com" in request.host_url and request.host_url.startswith("http://") else request.host_url.rstrip("/")) + "/uploads/" + filename,
         }), 201
     except Exception:
         app.logger.exception("Image upload failed")
@@ -2970,7 +2980,7 @@ def public_product(product):
         "price": product.get("price"),
         "condition": product.get("condition"),
         "category": product.get("category"),
-        "image_url": product.get("image_url"),
+        "image_url": (("https://" + request.host_url.rstrip("/")[7:] if "onrender.com" in request.host_url and request.host_url.startswith("http://") else request.host_url.rstrip("/")) + str(product.get("image_url") or "").strip()) if str(product.get("image_url") or "").strip().startswith("/uploads/") else product.get("image_url"),
     }
 
 
