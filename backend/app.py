@@ -36,10 +36,7 @@ SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_hex(32)
 app = Flask(__name__)
 app.config["SECRET_KEY"] = SECRET_KEY
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
-    "DATABASE_URL",
-    "mysql+pymysql://root:CampusCart%40123@localhost/campuscart",
-)
+app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL", "sqlite:///campuscart.db")
 
 FRONTEND_ORIGINS = [
     origin.strip()
