@@ -1681,7 +1681,7 @@ def wishlist():
                 return error("Product not found.", 404)
 
             db.session.execute(
-                db.text("INSERT IGNORE INTO cc_wishlists (user_id, product_id) VALUES (:u, :p)"),
+                db.text(("INSERT OR IGNORE" if "sqlite" in app.config.get("SQLALCHEMY_DATABASE_URI", "") else "INSERT IGNORE") + " INTO cc_wishlists (user_id, product_id) VALUES (:u, :p)"),
                 {"u": g.user_id, "p": product_id},
             )
             db.session.commit()
@@ -1951,7 +1951,7 @@ def verify_handover_otp():
             return error("Handover OTP not found.", 404)
         if record[4]:
             return error("This handover is already completed.", 409)
-        if utcnow() > record[2]:
+        if utcnow() > _parse_dt(record[2]):
             return error("Handover OTP expired. Ask the buyer to request a new one.")
         if record[3] >= MAX_OTP_ATTEMPTS:
             return error("Too many attempts. Ask the buyer to request a new OTP.", 429)
