@@ -316,24 +316,38 @@ def valid_email(email):
 
 
 def get_columns(table):
-    rows = db.session.execute(
-        db.text("""
-            SELECT COLUMN_NAME
-            FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE()
-              AND TABLE_NAME = :table_name
-        """),
-        {"table_name": table},
-    ).fetchall()
-    return {row[0] for row in rows}
+    is_sqlite = "sqlite" in app.config.get("SQLALCHEMY_DATABASE_URI", "")
+    if is_sqlite:
+        rows = db.session.execute(db.text(f"PRAGMA table_info({table})")).fetchall()
+        return {row[1] for row in rows}
+    else:
+        rows = db.session.execute(
+            db.text("""
+                SELECT COLUMN_NAME
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = :table_name
+            """),
+            {"table_name": table},
+        ).fetchall()
+        return {row[0] for row in rows}
 
 
 def ensure_column(table, column, definition):
     if column not in get_columns(table):
-        db.session.execute(
-            db.text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}")
-        )
-        db.session.commit()
+        try:
+            is_sqlite = "sqlite" in app.config.get("SQLALCHEMY_DATABASE_URI", "")
+            if is_sqlite:
+                db.session.execute(
+                    db.text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                )
+            else:
+                db.session.execute(
+                    db.text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}")
+                )
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
 
 
 def user_exists(email):
@@ -484,9 +498,13 @@ def init_tables():
         )
         """,
     ]
-    for statement in statements:
-        db.session.execute(db.text(statement))
-    db.session.commit()
+    is_sqlite = "sqlite" in app.config.get("SQLALCHEMY_DATABASE_URI", "")
+    if not is_sqlite:
+        for statement in statements:
+            db.session.execute(db.text(statement))
+        db.session.commit()
+    else:
+        app.logger.info("Skipping MySQL init_tables (SQLite init handled at startup)")
     ensure_column("cc_product_reports", "details", "TEXT NULL")
     ensure_column("products", "status", "VARCHAR(20) NOT NULL DEFAULT 'available'")
     ensure_column("cc_orders", "otp_plain", "VARCHAR(10) NULL")
@@ -586,6 +604,14 @@ def mail_failure(exc):
     return error("Could not send the email right now. Please try again.", 502)
 
 
+def _parse_dt(val):
+    if isinstance(val, datetime):
+        return val
+    if isinstance(val, str):
+        return datetime.fromisoformat(val.replace("Z", ""))
+    return utcnow()
+
+
 def issue_otp(email, purpose, subject, heading):
     last = db.session.execute(
         db.text("""
@@ -597,7 +623,7 @@ def issue_otp(email, purpose, subject, heading):
     ).fetchone()
 
     if last:
-        elapsed = (utcnow() - last[0]).total_seconds()
+        elapsed = (utcnow() - _parse_dt(last[0])).total_seconds()
         if elapsed < OTP_RESEND_SECONDS:
             wait = int(OTP_RESEND_SECONDS - elapsed) + 1
             return error(f"Please wait {wait} seconds before requesting another OTP.", 429)
@@ -655,7 +681,7 @@ def check_otp(email, purpose, otp):
     if not row:
         return None, error("OTP not found. Please request a new OTP.")
 
-    if utcnow() > row[2]:
+    if utcnow() > _parse_dt(row[2]):
         db.session.execute(db.text("DELETE FROM cc_otps WHERE id = :id"), {"id": row[0]})
         db.session.commit()
         return None, error("OTP expired. Please request a new OTP.")
