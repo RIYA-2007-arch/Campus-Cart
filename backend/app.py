@@ -196,9 +196,10 @@ def _init_sqlite_tables():
             content TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )""",
+        """DELETE FROM categories WHERE category_name IN ('Books', 'Clothing', 'Stationery', 'Furniture', 'Lab Equipment')""",
         """INSERT OR IGNORE INTO categories (category_name) VALUES
-            ('Books'), ('Electronics'), ('Clothing'), ('Stationery'),
-            ('Sports'), ('Furniture'), ('Lab Equipment'), ('Other')"""
+            ('Books & Notes'), ('Electronics'), ('Calculators'), ('Study Material'),
+            ('Sports'), ('Hostel & Room'), ('College Gear'), ('Other')"""
     ]
     try:
         for stmt in sqlite_statements:
@@ -3036,6 +3037,99 @@ def assistant():
 from extras import register_extras
 
 register_extras(app, db, globals())
+
+
+def _seed_sqlite_demo_products():
+    if "sqlite" not in app.config.get("SQLALCHEMY_DATABASE_URI", ""):
+        return
+    try:
+        count = db.session.execute(db.text("SELECT COUNT(*) FROM products")).scalar() or 0
+        if count > 0:
+            return
+
+        seller = db.session.execute(
+            db.text("SELECT user_id, college FROM users ORDER BY user_id ASC LIMIT 1")
+        ).fetchone()
+        if not seller:
+            db.session.execute(
+                db.text("""
+                    INSERT INTO users (full_name, email, password_hash, college, branch, semester, is_verified, role)
+                    VALUES (:name, :email, :pw, :college, :branch, :sem, 1, 'student')
+                """),
+                {
+                    "name": "CampusCart Seller",
+                    "email": "campuscart.demo@aksuniversity.com",
+                    "pw": generate_password_hash(secrets.token_hex(16)),
+                    "college": "AKS University",
+                    "branch": "Computer Science & Engineering (CSE)",
+                    "sem": 4,
+                },
+            )
+            db.session.commit()
+            seller = db.session.execute(
+                db.text("SELECT user_id, college FROM users ORDER BY user_id ASC LIMIT 1")
+            ).fetchone()
+
+        import hashlib
+        import shutil
+        from seed_demo import build_items, find_photo, make_svg, MARK, UPLOAD_DIR as DEMO_UPLOAD_DIR
+
+        os.makedirs(DEMO_UPLOAD_DIR, exist_ok=True)
+        categories = [row[0] for row in db.session.execute(db.text("SELECT category_name FROM categories")).fetchall()]
+        columns = get_columns("products")
+
+        for item in build_items():
+            category = None
+            for keyword in item["keywords"]:
+                category = next((c for c in categories if keyword in c.lower()), None)
+                if category:
+                    break
+            if not category:
+                continue
+
+            digest = hashlib.md5(item["product_name"].encode("utf-8")).hexdigest()[:12]
+            photo = find_photo(item["product_name"], item["group"])
+            if photo:
+                filename = f"demo-{digest}{os.path.splitext(photo)[1].lower()}"
+                dest = os.path.join(DEMO_UPLOAD_DIR, filename)
+                if not os.path.exists(dest):
+                    shutil.copyfile(photo, dest)
+            else:
+                filename = f"demo-{digest}.svg"
+                dest = os.path.join(DEMO_UPLOAD_DIR, filename)
+                if not os.path.exists(dest):
+                    with open(dest, "w", encoding="utf-8") as handle:
+                        handle.write(make_svg(item["emoji"], item["product_name"], item["keywords"][0]))
+
+            values = {
+                "product_name": item["product_name"],
+                "title": item["product_name"],
+                "category": category,
+                "description": f"{item['description']} {MARK}",
+                "price": item["price"],
+                "original_price": item["original_price"],
+                "product_condition": item["product_condition"],
+                "seller_id": seller[0],
+                "college": seller[1] or "AKS University",
+                "image_url": f"/uploads/{filename}",
+                "status": "available",
+                "created_at": item["created_at"],
+            }
+            values = {k: v for k, v in values.items() if k in columns}
+            names = ", ".join(values.keys())
+            marks = ", ".join(f":{k}" for k in values)
+            db.session.execute(db.text(f"INSERT INTO products ({names}) VALUES ({marks})"), values)
+
+        db.session.commit()
+        ensure_gadget_products()
+        app.logger.info("Seeded SQLite demo products successfully")
+    except Exception as exc:
+        db.session.rollback()
+        app.logger.warning(f"SQLite demo seeding skipped: {exc}")
+
+
+with app.app_context():
+    _seed_sqlite_demo_products()
 # =========================================================
 # START
 # =========================================================
